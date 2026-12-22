@@ -1,16 +1,65 @@
 # Cloudflare tunnels with terraform
-This repo uses Terraform to expose local apps running on docker as zero trust cloudflare tunnel applications. For my previous homelab setup, I did everything via the cloudflare web portal quick quickly gets tedious. 
+This repo uses Terraform to expose local apps running on docker as zero trust cloudflare tunnel applications. For my previous homelab setup, I did everything via the cloudflare web portal but that quickly gets tedious. 
 
 There are three components to this:
 
 1. **Terraform: tunnel, routes, DNS, and Access**
-Services are entries in the `services` map in `deployment/apps.tf`. Access groups and policies live in `deployment/groups.tf`; the emails in each group come from `terraform.tfvars`.
+This repo is a Terraform module. Each module instance creates one tunnel (one per machine) and, for every entry in its `services` map, a DNS record, an ingress rule and optionally an Access app. Access groups and policies are defined by you, outside the module, and passed in by name, so several tunnels can share them.
 
 Access apps allow every login method set up in your Zero Trust organization.
 
-2. **Cloudflared container** (`compose.yml`). This is where the connection to the cloudflare tunnel terraform created actually happens.
+2. **Cloudflared container** (`examples/basic/compose.yml`). This is where the connection to the cloudflare tunnel terraform created actually happens.
 
 3. **Shared docker network** that cloudflared and every app join, this lets the tunnel "see" the services it will expose.
+
+## Layout
+
+```text
+main.tf, variables.tf, outputs.tf   root module: one tunnel + its services
+modules/tunnel-service/             one service: DNS record, Access app, optional service token
+examples/basic/                     a complete working config: access groups, one tunnel, compose.yml
+```
+
+## Usage
+
+```hcl
+module "tunnel" {
+  source = "git::https://github.com/bobby060/homelab-cloudflare.git?ref=v0.1.0"
+
+  account_id      = var.account_id
+  zone_id         = var.zone_id
+  domain          = "example.com"
+  tunnel_name     = "home-lab"
+  access_policies = { admins = cloudflare_zero_trust_access_policy.admins.id }
+
+  services = {
+    immich = {
+      name      = "Immich"
+      subdomain = "photos"                     # photos.example.com
+      service   = "http://immich-server:2283"  # container on the tunnel network
+      access    = ["admins"]                   # leave out to make it public
+    }
+  }
+}
+```
+
+Each service takes:
+
+| Field | Default | |
+|---|---|---|
+| `name` | required | display name of the Access app |
+| `subdomain` | required | `<subdomain>.<domain>` |
+| `service` | required | origin cloudflared connects to |
+| `access` | `[]` | names from `access_policies`; empty = public |
+| `session_duration` | `"24h"` | how long an Access login lasts |
+| `type` | `"self_hosted"` | Access app type; `"ssh"` adds a browser terminal |
+| `service_token` | `false` | also create a service token (see [App access with service tokens](#app-access-with-service-tokens)) |
+| `service_token_header` | `null` | single header carrying the token as JSON |
+| `service_token_duration` | `"8760h"` | token lifetime; `"forever"` never expires |
+
+Outputs: `tunnel_id`, `tunnel_token` (for cloudflared) and `service_tokens`.
+
+For several machines, call the module once per machine (or `for_each` over a map of machines) in one config that shares the access groups.
 
 ## Prerequisites
 
@@ -29,6 +78,8 @@ export CLOUDFLARE_API_TOKEN=<your api token>
 ```
 
 ## Setup steps
+
+These use `examples/basic`. Copy it somewhere of your own (and switch its `source` to the git URL in the comment) if you want to keep your config in git.
 
 1. Create the tunnel network
 
@@ -51,24 +102,22 @@ networks:
     external: true
 ```
 
-The service or container name (`immich-server` here) is the host you use in the `service` URL in `apps.tf`.
+The service or container name (`immich-server` here) is the host you use in the `service` URL.
 
 3. Configure Terraform
 
 ```bash
-cp deployment/terraform.tfvars.example deployment/terraform.tfvars
-cp deployment/locals.example.tf deployment/locals.tf
+cd examples/basic
+cp terraform.tfvars.example terraform.tfvars
 ```
 
 Fill in your account ID, zone ID, domain, and the emails for each group.
 
 4. Add each app to terraform
 
-Add an entry to the `services` map in `deployment/locals.tf` (there are examples there). Set `access` to policy names from `groups.tf`, or leave it out to make the service public. If native or mobile apps need to reach the service, also set `service_token = true` (see [App access with service tokens](#app-access-with-service-tokens)).
+Add an entry to `services` in `main.tf` (there are examples there). Set `access` to policy names from `groups.tf`, or leave it out to make the service public. If native or mobile apps need to reach the service, also set `service_token = true` (see [App access with service tokens](#app-access-with-service-tokens)).
 
 5. Apply terraform
-
-From the `deployment` folder
 
 `terraform init`, `terraform plan`, then `terraform apply`
 
@@ -78,7 +127,7 @@ From the `deployment` folder
 terraform output -raw tunnel_token
 ```
 
-Put that in a .env file in this repo root (same level as this README.md)
+Put that in a .env file next to `compose.yml`
 
 ```text
 TUNNEL_TOKEN=<your token>
@@ -92,7 +141,7 @@ Badabing, everything should work.
 
 You can use this system to expose your machine securely via SSH.
 
-The `ssh` entry in `inlocals.tf` lets  at `ssh.<domain>`, behind the admins policy. cloudflared reaches the host through `host.docker.internal` (set in `compose.yml`). If ufw is on, allow the docker network to reach port 22:
+The `ssh` entry in the example exposes the host's SSH server at `ssh.<domain>`, behind the admins policy. cloudflared reaches the host through `host.docker.internal` (set in `compose.yml`). If ufw is on, allow the docker network to reach port 22:
 
 ```bash
 sudo ufw allow from 172.18.0.0/16 to any port 22 proto tcp
@@ -154,3 +203,7 @@ X-Access-Token: {"cf-access-client-id":"<client_id>","cf-access-client-secret":"
 - Tokens expire after one year by default, after which the app will be blocked. Set `service_token_duration = "forever"` on the service for a non-expiring token.
 - The client secret is stored in plain text in `terraform.tfstate`, so keep that file private.
 - Anyone with the token gets through Access, so treat it like a password.
+
+
+### AI Disclaimer
+I used Claude Code for most of this, though the concept of "reusable Terraform module for Cloudflare connections" was mine. I've tried to go through it and tweak it to make it easy to understand and use, but hey, this is a personal project so can't spend too much time you know.

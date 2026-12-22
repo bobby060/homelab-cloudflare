@@ -27,7 +27,7 @@ resource "cloudflare_zero_trust_access_policy" "family" {
   ]
 }
 
-# Names that services in apps.tf can reference under `access`
+# Names that services in main.tf can reference under `access`
 locals {
   access_policies = {
     admins = cloudflare_zero_trust_access_policy.admins_only.id

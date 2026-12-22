@@ -19,7 +19,17 @@ locals {
     #   sessiion_duration = "720h"
     #   service_token =   true
     # }
-    # How to add this host via ssh
+    nextcloud = {
+      name      = "Nextcloud"
+      subdomain = "cloud"
+      service   = "http://nextcloud-aio-apache:11000"
+    }
+    dailyoffice = {
+      name      = "Daily Office"
+      subdomain = "office"
+      service   = "http://dailyoffice:8000"
+      access    = ["admins"]
+    }
     ssh = {
       name      = "SSH"
       subdomain = "ssh"
@@ -27,7 +37,6 @@ locals {
       access    = ["admins"]
       type      = "ssh"
     }
-    # A service with no access groups
     anylist-mcp = {
       name      = "Anylist MCP"
       subdomain = "anylist-mcp"
@@ -40,12 +49,20 @@ locals {
       access        = ["admins"]
       service_token = true
     }
-    uptime-kuma = {
-      name      = "Uptime Kuma"
-      subdomain = "up"
-      service   = "http://uptime-kuma:3001"
-      access    = ["admins"]
+    homeassistant = {
+      name      = "Home Assistant"
+      subdomain = "ha"
+      # Runs on another machine on the LAN. The cloudflared container can't resolve
+      # mDNS (.local) names, so this name is mapped to an IP via extra_hosts in compose.yml.
+      service = "http://homeassistant.local" # HA is configured to listen on port 80
+      access  = ["admins"]                   # remove to make it public (needed for the HA mobile app)
     }
+    # uptime-kuma = {
+    #  name      = "Uptime Kuma"
+    # subdomain = "up"
+    #  service   = "http://uptime-kuma:3001"
+    #  access    = ["admins"]
+    # }
     # blog = {
     #   name      = "Blog"
     #   subdomain = "blog"
